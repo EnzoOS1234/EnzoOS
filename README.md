@@ -1,1 +1,1 @@
-# EnzoOS
+As precised in the Releases, this is a BETA build, please do not install this on any real machine except if you actually want to do experiments and acknowledge the risks. The best way to use it is through a virtual machine (WSL2, VirtualBox, VMWare, etc..) Or through USB (I recommend using a virtual machine first to verify that it's stable enough for USB).
