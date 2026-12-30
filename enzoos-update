@@ -3,7 +3,7 @@ set -e
 echo "Updating EnzoOS from GitHub..."
 TMP_DIR="/tmp/enzoos-update-repo"
 rm -rf "$TMP_DIR"
-git clone --depth 1 https://github.com "$TMP_DIR"
+git clone --depth 1 https://github.com/EnzoOS1234/EnzoOS.git "$TMP_DIR"
 
 cp -f "$TMP_DIR"/*.py ~/ 2>/dev/null || true
 
