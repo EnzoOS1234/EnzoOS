@@ -1,10 +1,18 @@
 #!/bin/bash
 set -e
 echo "Updating EnzoOS from GitHub..."
-REPO="https://githubusercontent.com"
-curl -fsSL "$REPO/my_desktop_v2.py" -o ~/my_desktop_v2.py
-curl -fsSL "$REPO/enzoos_start_menu.py" -o ~/enzoos_start_menu.py 2>/dev/null || true
-curl -fsSL "$REPO/enzoos_wall_picker.py" -o ~/enzoos_wall_picker.py 2>/dev/null || true
+TMP_DIR="/tmp/enzoos-update-repo"
+rm -rf "$TMP_DIR"
+git clone --depth 1 https://github.com "$TMP_DIR"
+
+cp -f "$TMP_DIR"/*.py ~/ 2>/dev/null || true
+
+if [ -f "$TMP_DIR/enzoos-update" ]; then
+    sudo cp -f "$TMP_DIR/enzoos-update" /usr/local/bin/enzoos-update
+    sudo chmod +x /usr/local/bin/enzoos-update
+fi
+
+rm -rf "$TMP_DIR"
 
 if ! command -v picom >/dev/null 2>&1; then
     echo "Installing picom compositor..."
@@ -14,10 +22,9 @@ fi
 if [ -f ~/.xinitrc ] && ! grep -q "picom" ~/.xinitrc; then
     sed -i 's/openbox &/picom -b \&\nopenbox \&/' ~/.xinitrc
 fi
-
 pgrep -x picom >/dev/null || picom -b
 
-echo "Update downloaded! Reloading desktop..."
+echo "Reloading EnzoOS desktop..."
 pkill -f my_desktop_v2.py || true
 nohup env QT_QPA_PLATFORM=xcb XDG_CURRENT_DESKTOP=KDE QT_ICON_THEME=breeze-dark python3 ~/my_desktop_v2.py >/dev/null 2>&1 &
-echo "Done!"
+echo "EnzoOS is up to date!"
