@@ -1,30 +1,115 @@
 #!/bin/bash
-set -e
-echo "Updating EnzoOS from GitHub..."
-TMP_DIR="/tmp/enzoos-update-repo"
-rm -rf "$TMP_DIR"
-git clone --depth 1 https://github.com/EnzoOS1234/EnzoOS.git "$TMP_DIR"
+# EnzoOS updater: installs the newest GitHub *release* (not whatever is on main).
+#   enzoos-update              update if there is a newer release
+#   enzoos-update --force      reinstall the newest release
+#   enzoos-update --rollback   go back to the previous version
+# When building an ISO: sudo ENZOOS_ROOT=/path/to/airootfs ./enzoos-update
 
-cp -f "$TMP_DIR"/*.py ~/ 2>/dev/null || true
+REPO="EnzoOS1234/EnzoOS"
+ROOT="${ENZOOS_ROOT:-}"
+LIB="$ROOT/usr/local/lib/enzoos"
+UI_FILES="my_desktop_v2.py enzoos_start_menu.py enzoos_wall_picker.py"
+PY_FILES="$UI_FILES enzoos_installer.py"
+SH_FILES="enzoos-update enzoos-install"
 
-if [ -f "$TMP_DIR/enzoos-update" ]; then
-    sudo cp -f "$TMP_DIR/enzoos-update" /usr/local/bin/enzoos-update
-    sudo chmod +x /usr/local/bin/enzoos-update
-fi
+die() { echo "ERROR: $*" >&2; echo "Nothing was changed." >&2; exit 1; }
 
-rm -rf "$TMP_DIR"
+# Swap the "current" link in one step, so a crash can't leave half an update.
+activate() {
+    ln -sfnT "$1" "$LIB/.current.new" && mv -fT "$LIB/.current.new" "$LIB/current"
+}
 
-if ! command -v picom >/dev/null 2>&1; then
-    echo "Installing picom compositor..."
-    sudo pacman -Sy --needed --noconfirm picom
-fi
+# Point the copies in /root and /home/* at the shared, updated files.
+link_homes() {
+    local home f
+    for home in "$ROOT"/root "$ROOT"/home/*; do
+        [ -e "$home/my_desktop_v2.py" ] || continue
+        for f in $UI_FILES; do
+            ln -sfT "/usr/local/lib/enzoos/current/$f" "$home/$f"
+        done
+        if [ -e "$home/enzoos_installer.py" ] || [ -L "$home/enzoos_installer.py" ]; then
+            ln -sfT /usr/local/lib/enzoos/current/enzoos_installer.py "$home/enzoos_installer.py"
+        fi
+    done
+}
 
-if [ -f ~/.xinitrc ] && ! grep -q "picom" ~/.xinitrc; then
-    sed -i 's/openbox &/picom -b \&\nopenbox \&/' ~/.xinitrc
-fi
-pgrep -x picom >/dev/null || picom -b
+install_commands() {
+    local f
+    for f in $SH_FILES; do
+        [ -f "$LIB/current/$f" ] || continue
+        install -D -m 755 "$LIB/current/$f" "$ROOT/usr/local/bin/.$f.new" &&
+            mv -f "$ROOT/usr/local/bin/.$f.new" "$ROOT/usr/local/bin/$f"
+    done
+}
 
-echo "Reloading EnzoOS desktop..."
-pkill -f my_desktop_v2.py || true
-nohup env QT_QPA_PLATFORM=xcb XDG_CURRENT_DESKTOP=KDE QT_ICON_THEME=breeze-dark python3 ~/my_desktop_v2.py >/dev/null 2>&1 &
-echo "EnzoOS is up to date!"
+rollback() {
+    local cur prev
+    cur=$(readlink "$LIB/current") || die "No update has been installed yet."
+    prev=$(cat "$LIB/previous" 2>/dev/null)
+    [ -n "$prev" ] && [ -d "$LIB/$prev" ] || die "There is no previous version to go back to."
+    activate "$prev" || die "Could not switch version."
+    echo "$cur" > "$LIB/previous"
+    echo "Went back from $cur to $prev. Restart to use it."
+}
+
+main() {
+    if [ "$EUID" -ne 0 ]; then exec sudo bash "$0" "$@"; fi
+    if [ "${1:-}" = "--rollback" ]; then rollback; exit; fi
+
+    echo "Checking for updates..."
+    local url tag cur tmp f
+    url=$(curl -fsSL --connect-timeout 10 --max-time 30 -o /dev/null -w '%{url_effective}' \
+        "https://github.com/$REPO/releases/latest") || die "Can't reach GitHub. Are you online?"
+    tag="${url##*/tag/}"
+    [[ "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "No usable release found."
+
+    cur=$(readlink "$LIB/current" 2>/dev/null)
+    if [ "$cur" = "$tag" ] && [ "${1:-}" != "--force" ]; then
+        echo "Already up to date ($tag)."; exit 0
+    fi
+
+    mkdir -p "$LIB" || die "Can't write to $LIB."
+    tmp=$(mktemp -d "$LIB/.download.XXXXXX") || die "Can't create a download folder."
+    # shellcheck disable=SC2064
+    trap "rm -rf -- '$tmp'" EXIT
+    chmod 755 "$tmp"
+
+    echo "Downloading $tag..."
+    curl -fsSL --connect-timeout 10 --max-time 300 -o "$tmp/src.tar.gz" \
+        "https://github.com/$REPO/archive/refs/tags/$tag.tar.gz" || die "Download failed."
+    mkdir "$tmp/new"
+    tar -xzf "$tmp/src.tar.gz" -C "$tmp/new" --strip-components=1 --no-same-owner || die "Download is damaged."
+
+    # Check everything before touching the working system.
+    for f in $PY_FILES $SH_FILES; do
+        [ -f "$tmp/new/$f" ] || die "Release $tag is missing $f."
+    done
+    for f in $SH_FILES; do
+        sed -i 's/\r$//' "$tmp/new/$f"
+        bash -n "$tmp/new/$f" || die "$f in $tag has a syntax error."
+    done
+    for f in $PY_FILES; do
+        python3 -I -c 'import ast,sys; ast.parse(open(sys.argv[1],"rb").read(), sys.argv[2])' \
+            "$tmp/new/$f" "$f" || die "$f in $tag has a syntax error."
+    done
+
+    # First run: keep the files that came with the ISO so --rollback works.
+    if [ -z "$cur" ] && [ -f "$ROOT/root/my_desktop_v2.py" ]; then
+        cur="original"
+        mkdir -p "$LIB/original"
+        for f in $PY_FILES; do
+            [ -f "$ROOT/root/$f" ] && cp -L "$ROOT/root/$f" "$LIB/original/$f"
+        done
+    fi
+
+    if [ "$cur" = "$tag" ]; then mv -T "$LIB/$tag" "$tmp/old" || die "Could not replace $tag."; fi
+    [ -d "$LIB/$tag" ] && mv -T "$LIB/$tag" "$tmp/stale"
+    mv -T "$tmp/new" "$LIB/$tag" || die "Could not install $tag."
+    activate "$tag" || die "Could not switch to $tag."
+    [ -n "$cur" ] && [ "$cur" != "$tag" ] && echo "$cur" > "$LIB/previous"
+    link_homes
+    install_commands
+    echo "EnzoOS is now on $tag. Restart to use the new desktop."
+}
+
+main "$@"; exit
