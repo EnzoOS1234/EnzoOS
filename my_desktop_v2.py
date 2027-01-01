@@ -141,7 +141,7 @@ class EnzoDesktopV2(QWidget):
             ("Terminal\n(Konsole)", "konsole"),
             ("Code Editor\n(Kate)", "kate"),
             ("Firefox\nBrowser", "firefox"),
-            ("Install\nEnzoOS", "python3 /root/enzoos_installer.py"),
+            ("Install\nEnzoOS", "konsole -e enzoos-install"),
         ]
         for idx, (label, cmd) in enumerate(apps):
             btn = QPushButton(label)
@@ -592,6 +592,19 @@ class EnzoDesktopV2(QWidget):
         self.status_lbl.setText(f"Launched: {cmd}")
         env = os.environ.copy()
         env["QT_QPA_PLATFORM"] = "xcb"
+        env["MOZ_ENABLE_WAYLAND"] = "0"
+        env["XDG_CURRENT_DESKTOP"] = "KDE"
+        env["QT_ICON_THEME"] = "breeze-dark"
+        if "DBUS_SESSION_BUS_ADDRESS" not in env:
+            try:
+                out = subprocess.check_output(["dbus-launch", "--sh-syntax"], text=True)
+                for l in out.splitlines():
+                    if "=" in l and l.startswith("DBUS_SESSION_BUS_ADDRESS"):
+                        k, v = l.split("=", 1)
+                        val = v.rstrip(";").strip("'\"")
+                        os.environ[k] = env[k] = val
+            except Exception:
+                pass
         subprocess.Popen(cmd, shell=True, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 app = QApplication(sys.argv)

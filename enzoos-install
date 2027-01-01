@@ -1,0 +1,7 @@
+#!/bin/bash
+# Gets the newest installer, then runs it. Offline: uses the one already here.
+enzoos-update || echo "Couldn't update, so using the installer that came with this ISO."
+for f in /usr/local/lib/enzoos/current/enzoos_installer.py /root/enzoos_installer.py; do
+    [ -f "$f" ] && exec python3 "$f"
+done
+echo "No installer found."; read -rp "Press Enter..."
